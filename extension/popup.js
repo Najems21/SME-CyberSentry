@@ -3,6 +3,9 @@ let activeDomain = "";
 
 // Initialize active URL
 chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
+    if (tabs[0] && !tabs[0].url) {
+        document.getElementById('current-url').textContent = "This page cannot be scanned";
+    }
     if (tabs[0] && tabs[0].url) {
         activeFullUrl = tabs[0].url;
         try {
@@ -37,6 +40,13 @@ document.getElementById('scanBtn').addEventListener('click', async () => {
     scanBtn.textContent = "Scanning...";
 
     let [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+
+    // Browser pages (chrome://, about:, file:) are not websites and cannot be read
+    if (!/^https?:/i.test(tab.url || "")) {
+        showMessage("This page cannot be scanned. Only http:// and https:// websites are supported.");
+        scanBtn.textContent = "Scan Website";
+        return;
+    }
 
     chrome.scripting.executeScript({
         target: { tabId: tab.id },
@@ -85,7 +95,20 @@ function escapeHtml(str) {
     }[c]));
 }
 
+function showMessage(text) {
+    const resultDiv = document.getElementById('result');
+    resultDiv.style.display = "block";
+    resultDiv.innerHTML = `<div class="card" style="color:#64748b; font-size:12px;">${escapeHtml(text)}</div>`;
+}
+
+// SQLite stores CURRENT_TIMESTAMP in UTC; show it in the user's local time
+function formatTime(ts) {
+    const d = new Date(String(ts || '').replace(' ', 'T') + 'Z');
+    return isNaN(d) ? '' : d.toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
 function renderScanResult(data) {
+    if (data.supported === false) { showMessage(data.message); return; }
     const resultDiv = document.getElementById('result');
     resultDiv.style.display = "block";
 
@@ -104,7 +127,8 @@ function renderScanResult(data) {
     // HTTPS: verified by a real certificate check on the backend, not just the "https://" prefix
     const h = data.https || {};
     let httpsState;
-    if (h.scheme !== 'https') httpsState = red('No (HTTP)');
+    if (data.allowlisted) httpsState = '<span>Not checked</span>';
+    else if (h.scheme !== 'https') httpsState = red('No (HTTP)');
     else if (h.checked && h.valid) httpsState = `<span title="Issuer: ${escapeHtml(h.issuer)} · certificate ${h.age_days} days old · expires in ${h.days_left} days">✔ Valid certificate</span>`;
     else if (h.checked) httpsState = red('✖ Invalid certificate');
     else httpsState = '<span>Not verified</span>';
@@ -196,7 +220,7 @@ async function loadForensicLogs() {
             const color = l.Final_Status === "Danger" ? "#d32f2f" : (l.Final_Status === "Medium Risk" ? "#ed6c02" : "#2e7d32");
             const shortUrl = l.Scanned_URL.length > 32 ? l.Scanned_URL.substring(0, 30) + "..." : l.Scanned_URL;
             return `<div class="log-item">
-                <span title="${l.Scanned_URL}">${shortUrl}</span>
+                <span title="${escapeHtml(l.Scanned_URL)}">${escapeHtml(shortUrl)}<br><small style="color:#64748b">${formatTime(l.Timestamp)}</small></span>
                 <strong style="color:${color}">${l.ML_Risk_Score}% (${l.Final_Status})</strong>
             </div>`;
         }).join('');
@@ -236,7 +260,10 @@ async function loadSettingsAndAllowlist() {
                 });
             });
         }
-    } catch (e) {}
+    } catch (e) {
+        document.getElementById('allowlist-items').innerHTML =
+            "<p style='color:red; font-size:11px;'>Error loading settings. Make sure python backend/app.py is running.</p>";
+    }
 }
 
 document.getElementById('thresh-slider').addEventListener('input', (e) => {

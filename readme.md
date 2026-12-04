@@ -69,7 +69,7 @@ SME-CyberSentry/
 The engine runs **two models**, each trained on the signal it can actually learn, and combines them.
 
 ### 1. URL model: Random Forest + XGBoost ensemble
-20 lexical features taken mainly from the **hostname**, the part of the address an attacker controls (`backend/features.py`). The model classifies a URL as **legit, phishing, gambling or piracy**:
+19 lexical features taken mainly from the **hostname**, the part of the address an attacker controls (`backend/features.py`). The model classifies a URL as **legit, phishing, gambling or piracy**:
 
 | Feature | What it catches |
 | :--- | :--- |
@@ -79,11 +79,12 @@ The engine runs **two models**, each trained on the signal it can actually learn
 | `Brand_In_Path` | `/maybank/login.php` hosted on an unrelated or hacked site |
 | `Is_IP_Host`, `Has_At_Symbol`, `Is_Punycode` | Raw-IP hosts, `real.com@evil.top` tricks, homograph domains |
 | `Is_URL_Shortener`, `Free_Hosting` | `bit.ly` and similar shorteners, `*.web.app`, `*.weebly.com` and similar free hosts |
-| `Uses_HTTP` | Connection without TLS |
 | `Phishy_Host_Words`, `Suspicious_Path` | `login`, `verify`, `semakan`, `kemaskini`… in the hostname, or `.php` login kits in the path |
 | `Gambling_Host_Words`, `Streaming_Host_Words` | `slot`, `casino`, `bet`, `4d`… or `nonton`, `live`, `stream`, `movie`… in the hostname |
 | `TLD_Risk` | How often each domain ending appeared on malicious sites in the training data (smoothed) |
 | `Hostname_Length`, `Num_Subdomains`, `Hostname_Hyphens`, `Hostname_Digits`, `Host_Entropy` | Structure of the hostname |
+
+> **Why `Uses_HTTP` is not a model input:** almost no legitimate training URL uses `http://` (0.3% against 25-29% of malicious ones), so the models learned "HTTP = malicious". HTTP is still shown to the user and password forms on HTTP pages are still reported.
 
 > **Why there is no `URL_Length > 75` rule:** legitimate URLs for Gmail, Google Search, Shopee products, and bank portals are often over 75 characters because of paths and tracking parameters. Total URL length is not a reliable phishing signal, so only the hostname is measured.
 
@@ -108,19 +109,20 @@ The address bar only shows that a page *claims* `https://`. The engine actually 
 
 ### 4. Fusion
 * `Risk = max(URL score, content score, strongest behaviour/blocklist finding)`. Add +10 when at least two engines are ≥ 50%.
-* The URL score is **calibrated** for real-world prevalence. A raw model score of 80 maps to the Danger threshold of 70; only 1.3% of unseen legitimate sites score that high.
+* The URL score is **calibrated** for real-world prevalence. A raw model score of 60 maps to 40 (Medium) and 85 maps to 70 (Danger); 1.7% of the unseen legitimate test URLs reach Danger.
 * Very popular sites (Tranco top 10k / 100k) have their URL-only score reduced.
-* **Official domains** (e.g. `google.com`, `maybank2u.com.my`, `*.gov.my`) never reach *Danger*. If the page *shows* scam content, such as a phishing email open in Gmail, the result is capped at **Medium Risk** with a warning.
+* **Official domains** (e.g. `google.com`, `maybank2u.com.my`, `*.gov.my`) never reach *Danger*. If the page *shows* scam content, such as a phishing email open in Gmail, the result is **Medium Risk** with a warning, whatever threshold the user has set.
 * The **threat type** shown (Phishing, Online Gambling, Drive-by Download, Illegal Streaming…) comes from concrete evidence first, and from the URL model's guess only when there is none.
 
 ### 5. Evaluation
 | Test | Result |
 | :--- | :--- |
-| URL model, held-out domains (4 classes) | **85.7% accuracy** (legit F1 0.88, gambling 0.89, piracy 0.81, phishing 0.74) |
-| Text model, unseen sentence templates | **97.0% accuracy** |
+| URL model, held-out domains (malicious vs legit) | Random Forest **77.3%**, XGBoost **84.3%**, ensemble **83.4%** accuracy (4-class ensemble: 82.6%) |
+| Text model, unseen email templates | **97.1% accuracy** |
+| External Malay scam messages (held-out half, evaluation only) | **56 / 91 flagged**; 2 / 383 ordinary messages and 1 / 34 legitimate websites flagged Medium |
 | Scenario suite (`python backend/test_scan_scenarios.py`) | **33/33**: 13 safe, 3 medium, 17 high-risk sites |
-| 2,000 unseen legit Tranco domains, URL only | 1.3% Danger |
-| 2,000 *new* phishing URLs not on any blocklist, URL only | 72% flagged (Medium or above); content and behaviour checks add more |
+| Unseen legit test URLs, URL model only | 1.7% Danger |
+| Unseen phishing test URLs, URL model only | 67.2% flagged (Medium or above); content and behaviour checks add more |
 
 ---
 
@@ -135,6 +137,9 @@ The address bar only shows that a page *claims* `https://`. The engine actually 
 | [The Block List Project](https://github.com/blocklistproject/Lists) | Gambling, piracy, scam, malware domains | Unlicense |
 | [Citizen Lab test list (Malaysia)](https://github.com/citizenlab/test-lists/blob/master/lists/my.csv) | Malaysian gambling sites (GMB) | CC BY-NC-SA 4.0 |
 | [Tranco list](https://tranco-list.eu/) (incl. subdomains) | Legitimate / popular domains | Free for research (Le Pochat et al., NDSS 2019) |
+| [Manglish NLP dataset](https://huggingface.co/datasets/ZafranYusof/manglish-nlp-dataset) | `manglish_public_legit.csv`: ordinary Manglish sentences (legit) | MIT |
+| [SMS Spam Collection](https://archive.ics.uci.edu/dataset/228/sms+spam+collection) (Almeida & Hidalgo) | `sms_public_ham.csv`: ordinary SMS (legit) | CC BY 4.0 |
+| `text_supplement_bm_manglish.csv` | Generated Bahasa Malaysia / Manglish scam and legitimate sentences (`build_text_supplement.py`) | This project |
 | `url_dataset_synthetic.csv` | Malaysian-brand phishing patterns and long legitimate URLs (generated) | This project |
 
 The feeds are handled as **text only**; the system never visits the listed sites. `fetch_threat_intel.py` re-downloads the latest versions. URLhaus (abuse.ch) malware URLs can be added with a free Auth-Key.
@@ -149,7 +154,7 @@ The feeds are handled as **text only**; the system never visits the listed sites
 3. **`EXTRACTED_ML_FEATURES`**: Stores individual feature values linked via Foreign Key (`Log_ID`) to `FORENSIC_SCAN_LOGS`.
 4. **`USER_ALLOWLIST`**: Trusted domain names that bypass scanning to save CPU resources.
 5. **`USER_SETTINGS`**: User-configured parameters such as `Risk_Threshold`.
-6. **`TRAINING_DATASET`**: Every row of `train_data.csv`, `test_data.csv` and `emails_cleaned.csv` (12,400 rows), with label, source file and split.
+6. **`TRAINING_DATASET`**: Every row of the email CSVs (12,400 rows) and the three text supplements (11,600 rows), with label, source file and split.
 7. **`URL_DATASET`**: About 75,000 URLs labelled `legit` or `malicious`, with a category (phishing, malware, scam, gambling or piracy), from public feeds, Tranco and the synthetic supplement.
 
 **`threat_intel.db`** *(separate file, rebuilt by `fetch_threat_intel.py`)*: `THREAT_INTEL_DOMAINS` (5.2M hostnames), `POPULAR_DOMAINS` (Tranco top-100k) and `FEED_SOURCES`.

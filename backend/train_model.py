@@ -198,7 +198,11 @@ for tr, te in GroupKFold(n_splits=5).split(train_txt.clean, train_txt.y, groups)
     m = make_text_model().fit(train_txt.clean.iloc[tr], train_txt.y.iloc[tr])
     oof[te] = m.predict(train_txt.clean.iloc[te])
 print(f"\n({groups.nunique()} distinct sentence templates)")
-metrics['text_unseen_templates'] = report("Text model on UNSEEN templates (GroupKFold, realistic)", train_txt.y, oof)
+# Scored on the email CSVs only: the generated supplement reuses the same bodies with different
+# openers, so its sentences are not really "unseen" and would inflate this number.
+email = train_txt.src.isin(['train_data.csv', 'emails_cleaned.csv']).values
+metrics['text_unseen_templates'] = report("Text model on UNSEEN email templates (GroupKFold)",
+                                          train_txt.y[email], oof[email])
 
 # =====================================================================
 # 3. SANITY CHECKS on realistic URLs

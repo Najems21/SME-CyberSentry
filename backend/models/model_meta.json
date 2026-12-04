@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-11-19T13:05:09",
+  "trained_at": "2026-11-24T00:32:08",
   "url_features": [
     "Hostname_Length",
     "Num_Subdomains",
@@ -7,7 +7,6 @@
     "Hostname_Digits",
     "Is_IP_Host",
     "Has_At_Symbol",
-    "Uses_HTTP",
     "Suspicious_TLD",
     "Is_URL_Shortener",
     "Free_Hosting",
@@ -28,29 +27,29 @@
     "gambling",
     "piracy"
   ],
-  "url_training_rows": 66983,
-  "text_training_sentences": 2524,
+  "url_training_rows": 66994,
+  "text_training_sentences": 14124,
   "metrics": {
     "url_rf_binary": {
-      "accuracy": 0.8084,
-      "f1": 0.7978
+      "accuracy": 0.7726,
+      "f1": 0.7786
     },
     "url_xgb_binary": {
-      "accuracy": 0.867,
-      "f1": 0.8348
+      "accuracy": 0.843,
+      "f1": 0.816
     },
     "url_ensemble_binary": {
-      "accuracy": 0.857,
-      "f1": 0.8314
+      "accuracy": 0.8344,
+      "f1": 0.8182
     },
-    "url_category_accuracy": 0.8479,
+    "url_category_accuracy": 0.8259,
     "text_test_csv": {
-      "accuracy": 1.0,
-      "f1": 1.0
+      "accuracy": 0.9977,
+      "f1": 0.998
     },
     "text_unseen_templates": {
-      "accuracy": 0.9703,
-      "f1": 0.9754
+      "accuracy": 0.9707,
+      "f1": 0.9757
     }
   }
 }

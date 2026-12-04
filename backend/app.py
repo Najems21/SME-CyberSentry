@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import sys
 import time
@@ -39,6 +40,8 @@ MAX_TEXT_CHARS = 5000            # Section 3.5.1.2: limit DOM text to first 5,00
 MIN_VOCAB_COVERAGE = 0.6         # skip sentences the text model has never seen words of
 TRUSTED_CONTENT_CAP = 60.0       # trusted domains can reach "Medium Risk" from content, never "Danger"
 KEYWORD_DAMPING = 0.75           # one dictionary hit alone should not exceed the default threshold
+
+THRESHOLD_MIN, THRESHOLD_MAX = 30.0, 90.0   # same range as the slider in the popup
 
 CATEGORY_LABELS = {'phishing': 'Phishing', 'gambling': 'Online Gambling', 'piracy': 'Illegal Streaming / Piracy'}
 
@@ -95,18 +98,31 @@ def url_flags(feats, host):
 def calibrate_url_risk(raw):
     """
     The URL model is trained on a 50/50 mix, but on the real web legitimate
-    sites vastly outnumber malicious ones. Measured on 2,000 unseen legitimate
-    (Tranco) and 2,000 unseen phishing URLs:
-        raw >= 50 : 10.3% of legit, 71.6% of phishing  -> mapped to 40 (Medium starts)
-        raw >= 80 :  1.3% of legit, 49.6% of phishing  -> mapped to 70 (Danger starts)
+    sites vastly outnumber malicious ones. Measured on a validation split (unseen
+    domains, taken from the training part) after Uses_HTTP was removed:
+        raw >= 60 : 8.6% of legit, 77.1% of malicious  -> mapped to 40 (Medium starts)
+        raw >= 85 : 2.0% of legit, 60.9% of malicious  -> mapped to 70 (Danger starts)
     so the URL model alone rarely raises a false alarm; content, download and
     blocklist evidence push genuinely bad pages higher.
     """
-    if raw <= 50:
-        return raw * 0.8
-    if raw <= 80:
-        return 40 + (raw - 50)
-    return 70 + (raw - 80) * 1.5
+    if raw <= 60:
+        return raw * 40 / 60
+    if raw <= 85:
+        return 40 + (raw - 60) * 1.2
+    return 70 + (raw - 85) * 2
+
+
+def calibrate_text_risk(raw):
+    """
+    A page is scored by its MOST suspicious sentence, so a long legitimate page gets
+    many chances to raise a false alarm. Chosen on development pages/messages only:
+        raw >= 70 -> 40 (Medium starts),  raw >= 85 -> 70 (Danger starts)
+    """
+    if raw <= 70:
+        return raw * 40 / 70
+    if raw <= 85:
+        return 40 + (raw - 70) * 2
+    return min(70 + (raw - 85) * 2, 99.5)
 
 
 def score_url(url):
@@ -128,9 +144,10 @@ def score_text(text):
         if len(toks) >= 4 and sum(t in _vocab for t in toks) / len(toks) >= MIN_VOCAB_COVERAGE:
             candidates.append(s)
     if candidates:
-        probs = text_model.predict_proba([c.lower() for c in candidates])[:, 1] * 100
+        raw = text_model.predict_proba([c.lower() for c in candidates])[:, 1] * 100
+        probs = [calibrate_text_risk(float(p)) for p in raw]
         scored = sorted(zip(candidates, probs), key=lambda x: -x[1])
-    top = [{"sentence": s, "probability": round(float(p), 1)} for s, p in scored[:3] if p >= 50]
+    top = [{"sentence": s, "probability": round(float(p), 1)} for s, p in scored[:3] if p >= 40]
     return (float(scored[0][1]) if scored else 0.0), top, len(candidates)
 
 
@@ -162,6 +179,11 @@ def scan_website():
     domain = host or url
     reg_domain = registered_domain(host)
 
+    # Browser pages (chrome://, about:, file:) and empty URLs are not websites
+    if scheme not in ('http', 'https') or not host:
+        return jsonify({"status": "Not Scanned", "supported": False, "domain": domain,
+                        "message": "This page cannot be scanned. Only http:// and https:// websites are supported."})
+
     conn = get_db_connection()
 
     # USER_ALLOWLIST bypass (Use Case TC-04)
@@ -170,6 +192,7 @@ def scan_website():
         return jsonify({
             "status": "Safe", "allowlisted": True, "domain": domain, "category": "Allowlisted",
             "registered_domain": reg_domain, "risk_score": 0.0, "reasons": [],
+            "https": {"scheme": scheme, "checked": False},
             "latency_ms": round((time.perf_counter() - start_time) * 1000, 2),
             "detected_keywords": [], "suspicious_sentences": [], "url_flags": [], "features": {},
         })
@@ -224,8 +247,8 @@ def scan_website():
     if trusted:
         # Official site: the address is fine, but the page may still DISPLAY scam
         # content (e.g. a phishing email open in Gmail) -> at most a warning,
-        # always below the user's Danger threshold.
-        final_score = min(max(text_score, rule_score), TRUSTED_CONTENT_CAP, risk_threshold - 0.1)
+        # never Danger, whatever threshold the user has chosen.
+        final_score = min(max(text_score, rule_score), TRUSTED_CONTENT_CAP)
         if final_score >= 40:
             note = (f"{reg_domain} is an official site, but this page shows scam-like content or downloads. "
                     "Do not click links or share details from it.")
@@ -236,7 +259,7 @@ def scan_website():
             final_score += 10  # independent engines agree -> more confident
     final_score = round(min(max(final_score, 0.0), 99.5), 1)
 
-    if final_score >= risk_threshold:
+    if final_score >= risk_threshold and not trusted:
         status = "Danger"
     elif final_score >= 40.0:
         status = "Medium Risk"
@@ -332,7 +355,13 @@ def manage_allowlist():
 def manage_settings():
     conn = get_db_connection()
     if request.method == 'POST':
-        threshold = float((request.json or {}).get('risk_threshold', 70.0))
+        try:
+            threshold = float((request.get_json(silent=True) or {}).get('risk_threshold'))
+        except (TypeError, ValueError):
+            threshold = math.nan
+        if not THRESHOLD_MIN <= threshold <= THRESHOLD_MAX:   # also False for NaN
+            conn.close()
+            return jsonify({"error": f"risk_threshold must be a number from {THRESHOLD_MIN:g} to {THRESHOLD_MAX:g}"}), 400
         conn.execute("UPDATE USER_SETTINGS SET Risk_Threshold = ? WHERE Setting_ID = 1", (threshold,))
         conn.commit()
     row = conn.execute("SELECT * FROM USER_SETTINGS WHERE Setting_ID = 1").fetchone()

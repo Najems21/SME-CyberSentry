@@ -158,6 +158,9 @@ PHISHY_HOST_WORDS = (
     'support', 'helpdesk', 'webscr', 'validation', 'security', 'alert',
 )
 
+# 'Uses_HTTP' is extracted and shown to the user but is NOT a model input: only 0.3% of
+# the legitimate training URLs (Tranco is expanded to https://) used http:// against
+# 25-29% of the malicious ones, so the models learned "HTTP = malicious".
 URL_FEATURE_NAMES = [
     'Hostname_Length',        # length of hostname only (not the path/query)
     'Num_Subdomains',         # labels in front of the registered domain
@@ -165,7 +168,6 @@ URL_FEATURE_NAMES = [
     'Hostname_Digits',        # digits inside hostname
     'Is_IP_Host',             # http://103.4.5.6/login
     'Has_At_Symbol',          # https://maybank2u.com.my@evil.top/
-    'Uses_HTTP',              # no TLS
     'Suspicious_TLD',         # .top .xyz .tk ...
     'Is_URL_Shortener',       # bit.ly, tinyurl ...
     'Free_Hosting',           # *.weebly.com, *.web.app ...
